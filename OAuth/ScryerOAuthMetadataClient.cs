@@ -68,7 +68,8 @@ public sealed class ScryerOAuthMetadataClient
             }
 
             using var document = await ReadJsonAsync(response.Content, timeout.Token).ConfigureAwait(false);
-            return new ScryerOAuthMetadataProbe(ParseMetadata(document.RootElement, configuration), httpStatus, responseIsJson);
+            var parsed = ParseMetadata(document.RootElement, configuration, out var problem);
+            return new ScryerOAuthMetadataProbe(parsed, httpStatus, responseIsJson, problem);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -263,69 +264,88 @@ public sealed class ScryerOAuthMetadataClient
         return JsonDocument.Parse(buffered.ToArray());
     }
 
-    private static ScryerResult<ScryerOAuthMetadata> ParseMetadata(JsonElement root, ScryerOAuthConfiguration configuration)
+    private static readonly (string Property, string Value)[] RequiredCapabilities =
+    [
+        ("response_types_supported", "code"),
+        ("grant_types_supported", "authorization_code"),
+        ("grant_types_supported", "refresh_token"),
+        ("scopes_supported", "library"),
+        ("scopes_supported", "jellyfin-link"),
+        ("code_challenge_methods_supported", "S256"),
+        ("token_endpoint_auth_methods_supported", "none"),
+        ("revocation_endpoint_auth_methods_supported", "none")
+    ];
+
+    /// <summary>
+    /// Verifies the capabilities the plugin needs and that the document is self-consistent: every
+    /// endpoint sits on the issuer's origin under one base path. The issuer's origin is not
+    /// compared with the configured URLs. Scryer derives it from its own public URL setting or
+    /// from the request's Host and X-Forwarded-Proto headers, so behind a reverse proxy it
+    /// legitimately differs from both, and nothing below depends on it: credential-bearing
+    /// requests always go to fixed paths on the configured internal authority.
+    /// </summary>
+    private static ScryerResult<ScryerOAuthMetadata> ParseMetadata(
+        JsonElement root,
+        ScryerOAuthConfiguration configuration,
+        out ScryerOAuthContractProblem? problem)
     {
-        var internalAuthorization = BuildEndpoint(configuration.InternalAuthority, "oauth/authorize");
-        var internalToken = BuildEndpoint(configuration.InternalAuthority, "oauth/token");
-        var internalRevocation = BuildEndpoint(configuration.InternalAuthority, "oauth/revoke");
-        var publicAuthorization = BuildEndpoint(configuration.PublicAuthority, "oauth/authorize");
-        var publicToken = BuildEndpoint(configuration.PublicAuthority, "oauth/token");
-        var publicRevocation = BuildEndpoint(configuration.PublicAuthority, "oauth/revoke");
-        if (!HasString(root, "response_types_supported", "code") ||
-            !HasString(root, "grant_types_supported", "authorization_code") ||
-            !HasString(root, "grant_types_supported", "refresh_token") ||
-            !HasString(root, "scopes_supported", "library") ||
-            !HasString(root, "scopes_supported", "jellyfin-link") ||
-            !HasString(root, "code_challenge_methods_supported", "S256") ||
-            !HasString(root, "token_endpoint_auth_methods_supported", "none") ||
-            !HasString(root, "revocation_endpoint_auth_methods_supported", "none") ||
-            !TryReadEndpoint(root, "authorization_endpoint", out var advertisedAuthorization) ||
-            !TryReadEndpoint(root, "token_endpoint", out var advertisedToken) ||
-            !TryReadEndpoint(root, "revocation_endpoint", out var advertisedRevocation) ||
-            !TryReadEndpoint(root, "issuer", out var advertisedIssuer) ||
-            advertisedIssuer.AbsolutePath != "/" ||
-            !(MatchesMetadataSet(
-                    advertisedIssuer,
-                    advertisedAuthorization,
-                    advertisedToken,
-                    advertisedRevocation,
-                    configuration.InternalAuthority,
-                    internalAuthorization,
-                    internalToken,
-                    internalRevocation) ||
-                MatchesMetadataSet(
-                    advertisedIssuer,
-                    advertisedAuthorization,
-                    advertisedToken,
-                    advertisedRevocation,
-                    configuration.PublicAuthority,
-                    publicAuthorization,
-                    publicToken,
-                    publicRevocation) ||
-                (SameOrigin(advertisedIssuer, configuration.PublicAuthority) &&
-                    MatchesMetadataSet(
-                        advertisedIssuer,
-                        advertisedAuthorization,
-                        advertisedToken,
-                        advertisedRevocation,
-                        advertisedIssuer,
-                        BuildEndpoint(advertisedIssuer, "oauth/authorize"),
-                        BuildEndpoint(advertisedIssuer, "oauth/token"),
-                        BuildEndpoint(advertisedIssuer, "oauth/revoke")))))
+        problem = null;
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            problem = new ScryerOAuthContractProblem("invalid_document", null);
+            return ScryerResult<ScryerOAuthMetadata>.Fail(ScryerFailure.Incompatible);
+        }
+
+        foreach (var (property, value) in RequiredCapabilities)
+        {
+            if (!HasString(root, property, value))
+            {
+                problem = new ScryerOAuthContractProblem("missing_capability", property + ": " + value);
+                return ScryerResult<ScryerOAuthMetadata>.Fail(ScryerFailure.Incompatible);
+            }
+        }
+
+        Uri advertisedIssuer = null!, advertisedAuthorization = null!, advertisedToken = null!, advertisedRevocation = null!;
+        var invalidEndpoint =
+            !TryReadEndpoint(root, "issuer", out advertisedIssuer) ? "issuer" :
+            !TryReadEndpoint(root, "authorization_endpoint", out advertisedAuthorization) ? "authorization_endpoint" :
+            !TryReadEndpoint(root, "token_endpoint", out advertisedToken) ? "token_endpoint" :
+            !TryReadEndpoint(root, "revocation_endpoint", out advertisedRevocation) ? "revocation_endpoint" :
+            advertisedIssuer.AbsolutePath != "/" ? "issuer" : null;
+        if (invalidEndpoint is not null)
+        {
+            problem = new ScryerOAuthContractProblem("invalid_endpoint", invalidEndpoint);
+            return ScryerResult<ScryerOAuthMetadata>.Fail(ScryerFailure.Incompatible);
+        }
+
+        if (!TryReadBasePath(advertisedAuthorization, "/oauth/authorize", out var basePath) ||
+            !MatchesExpectedEndpoint(advertisedAuthorization, advertisedIssuer, basePath + "/oauth/authorize"))
+        {
+            problem = new ScryerOAuthContractProblem("inconsistent_endpoint", "authorization_endpoint");
+        }
+        else if (!MatchesExpectedEndpoint(advertisedToken, advertisedIssuer, basePath + "/oauth/token"))
+        {
+            problem = new ScryerOAuthContractProblem("inconsistent_endpoint", "token_endpoint");
+        }
+        else if (!MatchesExpectedEndpoint(advertisedRevocation, advertisedIssuer, basePath + "/oauth/revoke"))
+        {
+            problem = new ScryerOAuthContractProblem("inconsistent_endpoint", "revocation_endpoint");
+        }
+
+        if (problem is not null)
         {
             return ScryerResult<ScryerOAuthMetadata>.Fail(ScryerFailure.Incompatible);
         }
 
-        // Credential-bearing requests use fixed endpoint paths on configured authorities.
-        // The browser-facing authorization endpoint may use the advertised path when it is
-        // on the configured public origin, so a copied SPA path cannot leak into the OAuth URL.
+        // The browser-facing authorization endpoint may use the advertised path when it is on
+        // the configured public origin, so a copied SPA path cannot leak into the OAuth URL.
         var browserAuthorization = SameOrigin(advertisedAuthorization, configuration.PublicAuthority)
             ? advertisedAuthorization
-            : publicAuthorization;
+            : BuildEndpoint(configuration.PublicAuthority, "oauth/authorize");
         return ScryerResult<ScryerOAuthMetadata>.Success(new ScryerOAuthMetadata(
             browserAuthorization,
-            internalToken,
-            internalRevocation,
+            BuildEndpoint(configuration.InternalAuthority, "oauth/token"),
+            BuildEndpoint(configuration.InternalAuthority, "oauth/revoke"),
             advertisedIssuer.AbsoluteUri.TrimEnd('/')));
     }
 
@@ -413,22 +433,15 @@ public sealed class ScryerOAuthMetadataClient
         return true;
     }
 
-    private static bool MatchesExpectedEndpoint(Uri advertised, Uri expected) =>
-        SameOrigin(advertised, expected) && string.Equals(advertised.AbsolutePath, expected.AbsolutePath, StringComparison.Ordinal);
+    private static bool TryReadBasePath(Uri endpoint, string suffix, out string basePath)
+    {
+        var path = endpoint.AbsolutePath;
+        basePath = path.EndsWith(suffix, StringComparison.Ordinal) ? path[..^suffix.Length] : string.Empty;
+        return path.EndsWith(suffix, StringComparison.Ordinal);
+    }
 
-    private static bool MatchesMetadataSet(
-        Uri issuer,
-        Uri authorization,
-        Uri token,
-        Uri revocation,
-        Uri configuredAuthority,
-        Uri expectedAuthorization,
-        Uri expectedToken,
-        Uri expectedRevocation) =>
-        SameOrigin(issuer, configuredAuthority) &&
-        MatchesExpectedEndpoint(authorization, expectedAuthorization) &&
-        MatchesExpectedEndpoint(token, expectedToken) &&
-        MatchesExpectedEndpoint(revocation, expectedRevocation);
+    private static bool MatchesExpectedEndpoint(Uri advertised, Uri issuer, string expectedPath) =>
+        SameOrigin(advertised, issuer) && string.Equals(advertised.AbsolutePath, expectedPath, StringComparison.Ordinal);
 
     private static bool SameOrigin(Uri left, Uri right) =>
         string.Equals(left.Scheme, right.Scheme, StringComparison.OrdinalIgnoreCase) &&
@@ -451,4 +464,11 @@ public sealed class ScryerOAuthMetadataClient
 public sealed record ScryerOAuthMetadataProbe(
     ScryerResult<ScryerOAuthMetadata> Result,
     int? HttpStatus,
-    bool? ResponseIsJson);
+    bool? ResponseIsJson,
+    ScryerOAuthContractProblem? ContractProblem = null);
+
+/// <summary>
+/// Names the part of the metadata document that failed the contract check. <c>Subject</c> is a
+/// metadata field name, or a field and the value the plugin requires; never a value Scryer sent.
+/// </summary>
+public sealed record ScryerOAuthContractProblem(string Code, string? Subject);

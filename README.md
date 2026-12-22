@@ -77,8 +77,8 @@ shared persistent remote-provider cache. These integrations are available only i
 Jellyfin 12 build; 10.11 retains Scryer's web pages and optional Android TV channel.
 
 Use **Discover** for titles that are not in Jellyfin yet and for adding or requesting them.
-On Modern Jellyfin, Scryer's navigation appears below the app bar; Legacy keeps the sidebar
-links. Calendar, downloads, requests, account linking, and custom-theme styles work in both.
+On Modern Jellyfin, **Scryer** sits in the app bar next to your libraries (and in the
+menu drawer on narrow screens), with tabs for each page; Legacy keeps the sidebar links. Calendar, downloads, requests, account linking, and custom-theme styles work in both.
 
 ## Install the plugin
 
@@ -127,7 +127,7 @@ required.
 
 1. Determine the browser-visible public Jellyfin base URL, including its HTTPS port when
    it uses a non-standard port, such as `https://jellyfin.example.com:8443`.
-2. In Scryer, open **Settings > Security > OAuth applications** and find
+2. In Scryer, open **System > Security & Access > OAuth applications** and find
    **Jellyfin plugin OAuth**.
 3. Enter the public Jellyfin base URL. Scryer displays the derived callback:
 
@@ -182,8 +182,7 @@ linked-user identities.
 Each person completes these steps independently:
 
 1. Sign in to Jellyfin with their own Jellyfin account.
-2. Open **Scryer > Discover**, **Calendar**, **Requests**, or **Downloads** in the
-   Jellyfin sidebar.
+2. Open **Scryer** from the Jellyfin app bar (Modern layout) or sidebar (Legacy layout).
 3. Select **Connect Scryer**.
 4. Sign in to Scryer and approve the requested access.
 5. Return to Jellyfin and confirm that the page reports **Scryer connected**.
@@ -317,6 +316,12 @@ endpoint to reject use. It is not merely a cosmetic navigation setting.
   port, path prefix, and reverse-proxy configuration on both sides.
 - **OAuth opens but cannot return:** verify that the browser can reach both public URLs
   and that the public Jellyfin URL is the same origin the user opened.
+- **Diagnostics report an OAuth metadata code:** `missing_capability` names a feature
+  the Scryer release does not advertise, so update Scryer. `invalid_endpoint` and
+  `inconsistent_endpoint` name a metadata field that Scryer published with an unusable
+  address; set Scryer's public URL (or the proxy's forwarded host and scheme headers) so
+  it advertises one consistent origin. Scryer's advertised origin does not have to match
+  the internal or public URL configured in the plugin.
 - **Diagnostics cannot reach Scryer:** verify the internal URL from the Jellyfin server
   or container, not only from the browser. Do not substitute the public URL unless it is
   also reachable from Jellyfin.

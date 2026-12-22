@@ -17,7 +17,7 @@ function createCoreHarness(apiClient) {
     const diagnostics = [];
     let nextHandle = 1;
     const window = {
-        ScryerRuntime153: { version: '153.14', modules: {}, registerModule(name, version) { this.modules[name] = version; } },
+        ScryerRuntime153: { version: '153.15', modules: {}, registerModule(name, version) { this.modules[name] = version; } },
         ScryerStrings: { pages: {}, states: { requestConflict: 'This request conflicts with its current Scryer state.', internalError: 'The Scryer request could not be completed.' } },
         ApiClient: apiClient,
         addEventListener(name, listener) { listeners.set(name, listener); },
@@ -34,7 +34,7 @@ function createCoreHarness(apiClient) {
         querySelectorAll() { return []; }
     };
     vm.runInNewContext(readWebAsset('scryer-core.js'), {
-        window, document, URL, Promise, MutationObserver: function () {}, history: { pushState() {} },
+        window, document, URL, Promise, MutationObserver: function () { this.observe = function () {}; this.disconnect = function () {}; }, history: { pushState() {} },
         console: { error(...args) { diagnostics.push(args); } }
     });
     return { Scryer: window.Scryer, window, document, listeners, timeouts, intervals, diagnostics };
@@ -294,7 +294,7 @@ test('disabled feature navigation, API capability gates, and browser credential 
     assert.match(core, /if \(pageId === 'requests'\) return library\.canRequest \|\| library\.canManageTitles;/);
     assert.match(core, /if \(pageId === 'calendar' \|\| pageId === 'download'\) return library\.canView;/);
     assert.match(core, /event\.stopImmediatePropagation\(\);[\s\S]*?showPage\(page\.id\);[\s\S]*?\}, true\);/);
-    assert.match(core, /<svg class="navMenuOptionIcon scryerNavIcon"/);
+    assert.match(core, /iconSvg\(page\.iconPath, 'navMenuOptionIcon scryerNavIcon'\)/);
     assert.doesNotMatch(core, /<span class="material-icons navMenuOptionIcon"/);
     assert.doesNotMatch(readWebAsset('scryer-discovery.js'), /class="material-icons"/);
     assert.doesNotMatch(readWebAsset('scryer-calendar.js'), /class="material-icons"/);
@@ -451,11 +451,37 @@ test('account connection uses the centered SVG brand card', () => {
     const styles = readWebAsset('scryer-styles.js');
 
     assert.match(core, /class="scryerConnectCard"/);
-    assert.match(core, /src="\/Scryer\/Web\/scryer-logo\.svg"/);
+    assert.match(core, /assetUrl\('scryer-logo\.svg'\)\) \+ '" alt="Scryer"/);
     assert.match(core, /class="scryerConnectArrows"/);
-    assert.match(core, /src="\/Scryer\/Web\/jellyfin-logo\.svg" alt="Jellyfin"/);
+    assert.match(core, /assetUrl\('jellyfin-logo\.svg'\)\) \+ '" alt="Jellyfin"/);
     assert.match(readWebAsset('jellyfin-logo.svg'), /viewBox="0 0 512 512"/);
     assert.match(core, /scryerConnectButton/);
     assert.match(styles, /\.scryerConnectCard\{[^}]*align-items:center/);
     assert.match(styles, /\.scryerConnectButton\{[^}]*linear-gradient/);
+});
+
+test('runtime startup waits quietly for a signed-in user before finalizing OAuth', async () => {
+    const calls = [];
+    let userId = null;
+    const client = {
+        getUrl(pathName) { return 'https://jellyfin.test/' + pathName; },
+        serverAddress() { return 'https://jellyfin.test'; },
+        getCurrentUserId() { return userId; },
+        // Jellyfin's client rejects with no reason until the session has been restored.
+        getCurrentUser() { return userId ? Promise.resolve({ Id: userId }) : Promise.reject(); },
+        ajax(request) {
+            calls.push(request.url);
+            const payload = request.url.endsWith('/Scryer/Web/config') ? { features: {} } : null;
+            return Promise.resolve({ ok: true, status: payload ? 200 : 204, text() { return Promise.resolve(payload ? JSON.stringify(payload) : ''); } });
+        }
+    };
+    const harness = createCoreHarness(client);
+    harness.document.body = { classList: { add() {}, remove() {} } };
+    const core = fs.readFileSync(path.join(webRoot, 'scryer-core.js'), 'utf8');
+    assert.match(core, /if \(!signedIn\) \{ state\.finalizePending = true; return; \}/);
+    assert.match(core, /state\.finalizePending && context\.user \? finalizeOAuth\(\)/);
+
+    await harness.Scryer.startRuntime().catch((error) => assert.fail('startup rejected: ' + error));
+    assert.equal(calls.length, 0);
+    assert.equal(harness.diagnostics.length, 0);
 });
