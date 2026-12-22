@@ -159,7 +159,7 @@ printf '%s' "${pages}" | jq -e \
 [[ "${configuration_page}" == *'id="EnableNativeSearch"'* ]]
 [[ "${configuration_page}" == *'id="OAuthClientId"'* ]]
 index_html="$(curl -fsS "${base_url}/web/index.html")"
-[[ "${index_html}" == *'data-scryer-loader="153.14"'* ]]
+[[ "${index_html}" == *'data-scryer-loader="153.15"'* ]]
 web_config="$(curl -fsS "${base_url}/Scryer/Web/config")"
 printf '%s' "${web_config}" | jq -e --arg abi "${target_abi}" '.nativeIntegrationAvailable == ($abi == "12.0.0.0")' >/dev/null
 [[ "${configuration_page}" == *'id="ScryerInternalBaseUrl"'* ]]

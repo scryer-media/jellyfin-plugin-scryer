@@ -10,41 +10,41 @@
             <form id="ScryerConfigForm">
                 <div class="verticalSection">
                     <h2>Scryer Plugin Settings</h2>
-                    <div class="fieldDescription">
+                    <div class="fieldDescription" style="margin-bottom:1.5em">
                         Supports Jellyfin 12 and 10.11, including Modern and Legacy web layouts.
                         Compatibility is decided by the live preflight checks below, not by a version number.
                         Each person connects their own Scryer account; do not enter a shared Scryer API key here.
                     </div>
                 </div>
                 <div class="inputContainer">
-                    <input is="emby-input" type="url" id="ScryerInternalBaseUrl" label="Internal Scryer URL" required="required" />
+                    <input is="emby-input" type="url" id="ScryerInternalBaseUrl" label="Internal Scryer URL" placeholder="http://scryer:8080" required="required" />
                     <div class="fieldDescription">
-                        Address the Jellyfin server can reach for OAuth discovery and future server-to-server calls.
+                        Address the Jellyfin server itself uses to reach Scryer, for example a container or LAN address.
                     </div>
                 </div>
-                <div class="checkboxContainer">
+                <div class="checkboxContainer checkboxContainer-withDescription">
                     <label>
                         <input is="emby-checkbox" type="checkbox" id="AllowInsecureInternalScryerHttp" />
                         <span>Allow insecure HTTP to the internal Scryer URL</span>
                     </label>
-                    <div class="fieldDescription">
+                    <div class="fieldDescription checkboxFieldDescription">
                         Cleartext OAuth sends authorization codes, PKCE verifiers, and rotating tokens over the network.
                         Enable only for an isolated trusted private network; HTTPS is strongly preferred.
                     </div>
                 </div>
                 <div class="inputContainer">
-                    <input is="emby-input" type="url" id="ScryerPublicBaseUrl" label="Public Scryer URL" required="required" />
+                    <input is="emby-input" type="url" id="ScryerPublicBaseUrl" label="Public Scryer URL" placeholder="https://scryer.example.com" required="required" />
                     <div class="fieldDescription">
-                        Browser-visible Scryer authority used for the OAuth consent redirect. It may differ from the internal URL.
+                        Address your users open Scryer at in a browser; they are sent here to approve the link. It may differ from the internal URL.
                     </div>
                 </div>
                 <div class="inputContainer">
                     <input is="emby-input" type="text" id="OAuthClientId" label="Scryer OAuth Client ID" required="required" />
-                    <div class="fieldDescription">Public OAuth client identifier registered in Scryer. It is not a client secret.</div>
+                    <div class="fieldDescription">Create a Jellyfin plugin client in Scryer under System &gt; Security &amp; Access &gt; OAuth applications and paste its client ID here. It is not a secret.</div>
                 </div>
                 <div class="inputContainer">
-                    <input is="emby-input" type="url" id="JellyfinPublicBaseUrl" label="Public Jellyfin URL" required="required" />
-                    <div class="fieldDescription">Public URL users return to after Scryer authorization. It must match the registered callback exactly.</div>
+                    <input is="emby-input" type="url" id="JellyfinPublicBaseUrl" label="Public Jellyfin URL" placeholder="https://jellyfin.example.com" required="required" />
+                    <div class="fieldDescription">Address your users open Jellyfin at. Scryer only accepts an HTTPS Jellyfin URL, and it must match the registered callback exactly.</div>
                 </div>
                 <div class="inputContainer">
                     <input is="emby-input" type="text" id="ScryerCallbackUri" label="Exact OAuth callback URI" readonly="readonly" />
@@ -92,12 +92,12 @@
                         Scryer in each library's similar-item providers; place it first to prioritize its recommendations.
                     </div>
                 </div>
-                <div class="checkboxContainer">
+                <div class="checkboxContainer checkboxContainer-withDescription">
                     <label>
                         <input is="emby-checkbox" type="checkbox" id="EnableAndroidTvChannel" />
                         <span>Enable the Android TV discovery channel</span>
                     </label>
-                    <div class="fieldDescription">
+                    <div class="fieldDescription checkboxFieldDescription">
                         Off by default. Jellyfin stores channel items in its own library database, once per
                         Jellyfin user, and refreshes them on the daily Refresh Channels task. Enable it only if
                         you want the Scryer Discovery tile under My Media on TV clients.
@@ -145,7 +145,7 @@
             </form>
             <div class="verticalSection">
                 <h2>Connection diagnostics</h2>
-                <div id="ScryerDiagnostics" class="fieldDescription" aria-live="polite">Save settings, then run diagnostics.</div>
+                <div id="ScryerDiagnostics" class="fieldDescription" aria-live="polite" style="margin:0 0 1em;line-height:1.6">Save settings, then run diagnostics.</div>
                 <button is="emby-button" type="button" id="ScryerRunDiagnostics" class="raised emby-button">
                     <span>Run diagnostics</span>
                 </button>
@@ -208,9 +208,18 @@
             return parsed > maximum ? maximum : parsed;
         }
 
+        // Jellyfin serializes plugin enums by name, older builds by number; accept both.
+        function verbosityValue(raw) {
+            var names = { off: 0, basic: 1, detailed: 2 };
+            if (typeof raw === 'string' && Object.prototype.hasOwnProperty.call(names, raw.toLowerCase())) return names[raw.toLowerCase()];
+            var parsed = Number(raw);
+            return raw != null && raw !== '' && parsed >= 0 && parsed <= 2 ? Math.floor(parsed) : 1;
+        }
+
         function detail(probe) {
             var parts = [];
             if (probe.failureCode) parts.push('code ' + probe.failureCode);
+            if (probe.failureDetail) parts.push(probe.failureDetail);
             if (typeof probe.httpStatus === 'number') parts.push('HTTP ' + probe.httpStatus);
             return parts.length ? ' [' + parts.join(', ') + ']' : '';
         }
@@ -243,14 +252,20 @@
                 lines.push('Tested against Scryer ' + diagnostics.minimumScryerVersion + '.');
             }
             if (typeof diagnostics.linkedUserCount === 'number') {
-                lines.push('Linked Jellyfin users: ' + diagnostics.linkedUserCount +
+                lines.push('Jellyfin users with a linked Scryer account: ' + diagnostics.linkedUserCount +
                     (diagnostics.linkedUserCountTruncated ? '+ (bounded diagnostic count).' : '.'));
             }
             if (diagnostics.injection) {
                 lines.push('Web injection: ' + diagnostics.injection.successfulInjections + ' injected, ' +
                     diagnostics.injection.alreadyPresent + ' already present, ' + diagnostics.injection.failedInjections + ' failed.');
             }
-            document.querySelector('#ScryerDiagnostics').textContent = lines.join(' ');
+            var target = document.querySelector('#ScryerDiagnostics');
+            target.textContent = '';
+            lines.forEach(function (line) {
+                var row = document.createElement('div');
+                row.textContent = line;
+                target.appendChild(row);
+            });
         }
 
         function runDiagnostics() {
@@ -283,7 +298,7 @@
                     document.querySelector('#MaxAndroidTvRails').value = String(config.MaxAndroidTvRails > 0 ? config.MaxAndroidTvRails : 40);
                     document.querySelector('#MaxAndroidTvItemsPerRail').value = String(config.MaxAndroidTvItemsPerRail > 0 ? config.MaxAndroidTvItemsPerRail : 20);
                     document.querySelector('#MaxAndroidTvTitles').value = String(config.MaxAndroidTvTitles > 0 ? config.MaxAndroidTvTitles : 200);
-                    document.querySelector('#DiagnosticVerbosity').value = String(config.DiagnosticVerbosity == null ? 1 : config.DiagnosticVerbosity);
+                    document.querySelector('#DiagnosticVerbosity').value = String(verbosityValue(config.DiagnosticVerbosity));
                     setCallbackUri();
                     Dashboard.hideLoadingMsg();
                     if (Number(document.querySelector('#DiagnosticVerbosity').value) === 0) {
@@ -315,7 +330,7 @@
                     config.MaxAndroidTvRails = clampNumber(document.querySelector('#MaxAndroidTvRails').value, 1, 60, 40);
                     config.MaxAndroidTvItemsPerRail = clampNumber(document.querySelector('#MaxAndroidTvItemsPerRail').value, 1, 100, 20);
                     config.MaxAndroidTvTitles = clampNumber(document.querySelector('#MaxAndroidTvTitles').value, 1, 1000, 200);
-                    config.DiagnosticVerbosity = Number(document.querySelector('#DiagnosticVerbosity').value);
+                    config.DiagnosticVerbosity = verbosityValue(document.querySelector('#DiagnosticVerbosity').value);
 
                     ApiClient.updatePluginConfiguration(ScryerConfig.pluginUniqueId, config).then(function (result) {
                         Dashboard.processPluginConfigurationUpdateResult(result);

@@ -2,7 +2,7 @@
 (function () {
     'use strict';
 
-    var VERSION = '153.14';
+    var VERSION = '153.15';
     var runtime = window.ScryerRuntime153;
     if (!runtime || runtime.version !== VERSION) throw new Error('Scryer loader must run before core.');
     if (window.Scryer && window.Scryer.version === VERSION && window.Scryer._rfc153Installed) {
@@ -118,7 +118,7 @@
         };
     }
     Scryer.lifecycle = createLifecycle();
-    Scryer._testing = { createLifecycle: createLifecycle, pageRoute: pageRoute, pageByRoute: pageByRoute, ensureSection: ensureSection, isRuntimeSurface: isRuntimeSurface };
+    Scryer._testing = { createLifecycle: createLifecycle, pageRoute: pageRoute, pageByRoute: pageByRoute, ensureSection: ensureSection, injectModernNav: injectModernNav, isRuntimeSurface: isRuntimeSurface };
 
     var state = {
         visibleId: null, previousPage: null, featureConfigReady: false, featureConfigKey: null,
@@ -313,6 +313,12 @@
         return new URL(clientUrl.pathname + clientUrl.search, window.location.origin + '/').href;
     }
     Scryer._testing.pluginApiUrl = pluginApiUrl;
+    // Plugin assets live under the server's base path, which is only known from the API client.
+    function assetUrl(name) {
+        try { if (isApiClientConnected(window.ApiClient)) return pluginApiUrl(window.ApiClient, 'Scryer/Web/' + name); } catch (error) {}
+        return '/Scryer/Web/' + name;
+    }
+    Scryer.assetUrl = assetUrl;
     function apiCallForClient(client, method, path, body) {
         return client.ajax({ type: method, url: pluginApiUrl(client, path), data: body ? JSON.stringify(body) : undefined, contentType: body ? 'application/json' : undefined }).then(parseApiResponse, function (error) {
             if (error && typeof error.text === 'function') return parseApiResponse(error);
@@ -472,7 +478,14 @@
         var page = pageByRoute(returnPage || window.location.hash);
         var target = page ? pageRoute(page) : '#/home?scryer=discovery';
         var popup = openOAuthWindow();
-        if (!popup) return Promise.reject(new Error('Allow pop-ups for Jellyfin, then try Connect again.'));
+        if (!popup) {
+            // A blocked pop-up is not a dead end: authorize in this tab instead. The callback
+            // returns to the same page and startup finalizes the connection.
+            return apiPost('Scryer/Auth/Start', { returnPage: target }).then(function (data) {
+                if (!data || typeof data.authorizationUrl !== 'string' || data.authorizationUrl.length > 4096) throw new Error('Scryer returned an invalid authorization redirect.');
+                window.location.assign(data.authorizationUrl);
+            });
+        }
         state.oauthWindow = popup;
         try { popup.sessionStorage.setItem(OAUTH_POPUP_MARKER, '1'); } catch (error) {}
         popup.focus();
@@ -595,9 +608,9 @@
         } else if (kind === 'connect' || kind === 'expired') {
             container.innerHTML = '<div class="scryerConnectCard" role="status" aria-live="polite">' +
                 '<div class="scryerConnectBrands">' +
-                    '<img class="scryerConnectLogo scryerConnectScryerLogo" src="/Scryer/Web/scryer-logo.svg" alt="Scryer">' +
+                    '<img class="scryerConnectLogo scryerConnectScryerLogo" src="' + escapeHtml(assetUrl('scryer-logo.svg')) + '" alt="Scryer">' +
                     '<svg class="scryerConnectArrows" viewBox="0 0 70 44" aria-hidden="true"><path d="M5 12h48m0 0-9-8m9 8-9 8M65 32H17m0 0 9-8m-9 8 9 8"/></svg>' +
-                    '<img class="scryerConnectLogo scryerConnectJellyfinLogo" src="/Scryer/Web/jellyfin-logo.svg" alt="Jellyfin">' +
+                    '<img class="scryerConnectLogo scryerConnectJellyfinLogo" src="' + escapeHtml(assetUrl('jellyfin-logo.svg')) + '" alt="Jellyfin">' +
                 '</div>' +
                 '<p class="scryerConnectMessage">' + message + '</p>' +
                 '<div class="scryerConnectionActions"></div>' +
@@ -613,7 +626,10 @@
                 state.finalizeFailure = null;
                 connect.disabled = true;
                 renderConnectionState(container, 'connecting', scope, page);
-                startConnection(page.route).catch(scope.guard(function (error) { renderConnectionState(container, 'offline', scope, page, error.message); }));
+                startConnection(page.route).catch(scope.guard(function (error) {
+                    // Keep the Connect button on screen so a failed start can be retried in place.
+                    renderConnectionState(container, error && error.code === 'not_configured' ? 'unconfigured' : 'connect', scope, page, error.message);
+                }));
             });
             actions.appendChild(connect);
         }
@@ -664,41 +680,124 @@
         }), scope.guard(function (error) { renderConnectionState(container, codeToConnectionState(error.code), scope, page, error.message); }));
     };
 
+    var SCRYER_ICON_PATH = PAGE_DEFINITIONS[0].iconPath;
+    var MODERN_APP_BAR_LINKS = 'header.MuiAppBar-root .MuiToolbar-root > .MuiStack-root';
+    var MODERN_DRAWER_LISTS = '.MuiDrawer-root .MuiList-root';
+    function isSettingsRoute() {
+        return /^#\/(?:dashboard(?:\/|\?|$)|configurationpage(?:\?|$))/.test(window.location.hash);
+    }
+    function iconSvg(path, className) {
+        return '<svg class="' + className + '" viewBox="0 0 24 24" width="24" height="24" focusable="false" aria-hidden="true"><path fill="currentColor" d="' + path + '"></path></svg>';
+    }
+    function openFirstPage(event) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (PAGES.length) showPage(PAGES[0].id);
+    }
+    // Legacy Jellyfin: one link per page in the side drawer, above the libraries.
     function ensureSection() {
-        if (/^#\/(?:dashboard(?:\/|\?|$)|configurationpage(?:\?|$))/.test(window.location.hash)) return null;
+        if (isSettingsRoute()) return null;
         var sidebar = document.querySelector('.mainDrawer-scrollContainer');
-        // Modern Jellyfin uses React pages and has no desktop drawer. Keep our
-        // navigation beside its page container, outside React's rendered page.
-        var modernPages = document.querySelector('main .mainAnimatedPages');
-        if (modernPages) sidebar = modernPages.parentElement;
-        if (!sidebar || !PAGES.length) return null;
+        if (!sidebar || !PAGES.length || document.querySelector('main .mainAnimatedPages')) return null;
         var section = sidebar.querySelector('.scryerSection');
         if (!section) {
             section = document.createElement('nav');
             section.setAttribute('aria-label', 'Scryer');
-            section.className = 'scryerSection' + (modernPages ? ' scryerModernNav' : '');
+            section.className = 'scryerSection';
             section.innerHTML = '<h3 class="sidebarHeader">Scryer</h3>';
-            var mediaSection = modernPages || sidebar.querySelector('.libraryMenuOptions');
+            var mediaSection = sidebar.querySelector('.libraryMenuOptions');
             if (mediaSection) sidebar.insertBefore(section, mediaSection); else sidebar.appendChild(section);
         }
         return section;
     }
+    // Modern Jellyfin renders its navigation with React. A copy of one of its own links keeps
+    // the active theme's styling; it is appended last so React's own children keep their order.
+    function cloneNativeLink(template, className) {
+        var link = template.cloneNode(true);
+        var anchor = link.tagName === 'A' ? link : link.querySelector('a');
+        var icon = link.querySelector('svg');
+        if (!anchor || !icon) return null;
+        link.classList.add(className, 'scryer-runtime-owned');
+        anchor.classList.remove('Mui-selected');
+        anchor.setAttribute('href', pageRoute(PAGES[0]));
+        anchor.removeAttribute('aria-current');
+        icon.setAttribute('viewBox', '0 0 24 24');
+        icon.removeAttribute('data-testid');
+        icon.innerHTML = '<path fill="currentColor" d="' + SCRYER_ICON_PATH + '"></path>';
+        link.querySelectorAll('.MuiTouchRipple-root').forEach(function (ripple) { ripple.remove(); });
+        var labelled = false;
+        var walker = document.createTreeWalker(link, 4);
+        var texts = [];
+        while (walker.nextNode()) texts.push(walker.currentNode);
+        texts.forEach(function (text) {
+            if (!text.nodeValue.trim()) return;
+            text.nodeValue = labelled ? '' : 'Scryer';
+            labelled = true;
+        });
+        return labelled ? link : null;
+    }
+    function ensureModernLink(containerSelector, templateSelector, className, onClick) {
+        var containers = document.querySelectorAll(containerSelector);
+        var container = null;
+        for (var index = containers.length - 1; index >= 0 && !container; index--) {
+            if (containers[index].querySelector(templateSelector)) container = containers[index];
+        }
+        var existing = document.querySelector('.' + className);
+        if (!container || !PAGES.length || isSettingsRoute()) {
+            if (existing) existing.remove();
+            return null;
+        }
+        if (existing && existing.parentElement === container) return existing;
+        if (existing) existing.remove();
+        var templates = container.querySelectorAll(templateSelector);
+        var link = cloneNativeLink(templates[templates.length - 1], className);
+        if (!link) return null;
+        link.addEventListener('click', onClick, true);
+        container.appendChild(link);
+        return link;
+    }
+    function injectModernNav() {
+        var active = !!state.visibleId;
+        var appBarLink = ensureModernLink(MODERN_APP_BAR_LINKS, 'a[href*="topParentId"], a[href^="#/home?tab="]', 'scryerAppBarLink', openFirstPage);
+        if (appBarLink) appBarLink.classList.toggle('scryerNavActive', active);
+        var drawerLink = ensureModernLink(MODERN_DRAWER_LISTS, 'li a[href*="topParentId"], li a[href^="#/home?tab="]', 'scryerDrawerLink', function (event) {
+            openFirstPage(event);
+            var backdrop = document.querySelector('.MuiDrawer-root .MuiBackdrop-root');
+            if (backdrop) backdrop.click();
+        });
+        var drawerAnchor = drawerLink && drawerLink.querySelector('a');
+        if (drawerAnchor) drawerAnchor.classList.toggle('Mui-selected', active);
+    }
     function injectNav() {
         if (!state.featureConfigReady) return;
+        if (document.querySelector('main .mainAnimatedPages')) { injectModernNav(); return; }
         var section = ensureSection();
         if (!section) return;
         PAGES.forEach(function (page) {
             if (section.querySelector('.scryer-nav-' + page.id)) return;
             var link = document.createElement('a');
             link.setAttribute('is', 'emby-linkbutton'); link.className = 'navMenuOption lnkMediaFolder emby-button scryer-nav-' + page.id; link.href = pageRoute(page);
-            link.innerHTML = '<svg class="navMenuOptionIcon scryerNavIcon" viewBox="0 0 24 24" width="24" height="24" focusable="false" aria-hidden="true"><path fill="currentColor" d="' + page.iconPath + '"></path></svg><span class="sectionName navMenuOptionText">' + escapeHtml(page.title) + '</span>';
+            link.innerHTML = iconSvg(page.iconPath, 'navMenuOptionIcon scryerNavIcon') + '<span class="sectionName navMenuOptionText">' + escapeHtml(page.title) + '</span>';
             link.addEventListener('click', function (event) {
                 event.preventDefault();
                 event.stopImmediatePropagation();
                 showPage(page.id);
+                // Jellyfin closes its drawer after its own links; do the same through its backdrop.
+                var mask = document.querySelector('.mainDrawer.drawer-open') && document.querySelector('.tmla-mask.backdrop');
+                if (mask && mask.click) mask.click();
             }, true);
             section.appendChild(link);
         });
+    }
+    // Every Scryer page carries the same tab strip, so moving between pages never depends on
+    // where the host layout happens to put its own navigation.
+    function pageHeaderHtml(activePage) {
+        return '<div class="scryerPageHeader"><div class="scryerBrand"><img src="' + escapeHtml(assetUrl('scryer-logo.svg')) + '" alt=""><span>Scryer</span></div>' +
+            '<nav class="scryerPageTabs" aria-label="Scryer">' + PAGES.map(function (page) {
+                var current = page.id === activePage.id;
+                return '<a class="scryerPageTab' + (current ? ' scryerPageTabActive' : '') + '" href="' + escapeHtml(pageRoute(page)) + '" data-scryer-page="' + escapeHtml(page.id) + '"' + (current ? ' aria-current="page"' : '') + '>' +
+                    iconSvg(page.iconPath, 'scryerPageTabIcon') + '<span>' + escapeHtml(page.title) + '</span></a>';
+            }).join('') + '</nav></div>';
     }
     function getContainer(page) {
         var existing = document.getElementById('scryer-page-' + page.id);
@@ -706,7 +805,13 @@
         var root = document.createElement('div');
         root.id = 'scryer-page-' + page.id; root.className = 'page type-interior libraryPage mainAnimatedPage hide scryer-runtime-owned';
         root.setAttribute('data-title', page.title); root.setAttribute('data-backbutton', 'true'); root.setAttribute('data-url', page.route); root.setAttribute('data-type', 'custom');
-        root.innerHTML = '<div data-role="content"><div class="content-primary" id="scryer-content-' + page.id + '"></div></div>';
+        root.innerHTML = '<div data-role="content">' + pageHeaderHtml(page) + '<div class="content-primary" id="scryer-content-' + page.id + '"></div></div>';
+        root.addEventListener('click', function (event) {
+            var tab = event.target.closest ? event.target.closest('[data-scryer-page]') : null;
+            if (!tab) return;
+            event.preventDefault();
+            showPage(tab.getAttribute('data-scryer-page'));
+        });
         (document.querySelector('.mainAnimatedPages') || document.body).appendChild(root);
         return root;
     }
@@ -735,9 +840,25 @@
         container.classList.remove('hide'); state.visibleId = id;
         if (document.body && document.body.classList) document.body.classList.add('scryerPageActive');
         mountPage(page);
+        syncTitle();
+        injectNav();
+    }
+    // The host has no route for a Scryer page and titles the tab "Page not found"; keep the
+    // browser tab named after the Scryer page while one is open.
+    function syncTitle() {
+        var page = state.visibleId && pageById(state.visibleId);
+        if (!page) return;
+        var title = page.title + ' | Scryer';
+        if (document.title === title) return;
+        if (state.hostTitle == null) state.hostTitle = document.title;
+        document.title = title;
     }
     function hidePage() {
         if (document.body && document.body.classList) document.body.classList.remove('scryerPageActive');
+        if (state.hostTitle != null) {
+            if (/ \| Scryer$/.test(document.title)) document.title = state.hostTitle;
+            state.hostTitle = null;
+        }
         if (!state.visibleId) return;
         var element = document.getElementById('scryer-page-' + state.visibleId);
         Scryer.lifecycle.unmount(state.visibleId);
@@ -745,9 +866,10 @@
         state.visibleId = null;
         if (state.previousPage && !document.querySelector('.mainAnimatedPage:not(.hide)')) state.previousPage.classList.remove('hide');
         state.previousPage = null;
+        injectNav();
     }
     function refreshVisiblePage() { if (state.visibleId) showPage(state.visibleId, true); }
-    function handleNavigation() { var page = pageByRoute(window.location.hash); if (page) showPage(page.id); else if (state.visibleId) hidePage(); }
+    function handleNavigation() { var page = pageByRoute(window.location.hash); if (page) { showPage(page.id); syncTitle(); } else if (state.visibleId) hidePage(); }
 
     function loadFeatureConfiguration() {
         return getCurrentJellyfinContext().then(function (context) {
@@ -765,7 +887,7 @@
     }
     function isRuntimeSurface(node) {
         var element = node && node.nodeType === 1 ? node : node && node.parentElement;
-        var surfaces = '.mainDrawer-scrollContainer, .mainAnimatedPages, main';
+        var surfaces = '.mainDrawer-scrollContainer, .mainAnimatedPages, main, header.MuiAppBar-root, .MuiDrawer-root';
         return !!(element && ((element.closest && element.closest(surfaces)) ||
             (element.querySelector && element.querySelector(surfaces))));
     }
@@ -774,7 +896,12 @@
         state.reconcileTimer = window.setTimeout(function () {
             state.reconcileTimer = null;
             getCurrentJellyfinContext().then(function (context) {
-                if (state.featureConfigKey !== context.key) return loadFeatureConfiguration().then(function () { injectNav(); handleNavigation(); });
+                if (state.featureConfigKey !== context.key) {
+                    return (state.finalizePending && context.user ? finalizeOAuth() : Promise.resolve(false)).then(function (popupFinished) {
+                        if (popupFinished) return;
+                        return loadFeatureConfiguration().then(function () { injectNav(); handleNavigation(); });
+                    });
+                }
                 injectNav(); handleNavigation();
             }).catch(function () {});
         }, 80);
@@ -814,6 +941,16 @@
         window.close();
         return true;
     }
+    function finalizeOAuth() {
+        state.finalizePending = false;
+        return apiPost('Scryer/Auth/Finalize').then(function (status) {
+            state.finalizeFailure = null;
+            return finishOAuthPopup(status, null);
+        }, function (error) {
+            state.finalizeFailure = error;
+            return finishOAuthPopup(null, error);
+        });
+    }
     function installGlobalRuntime() {
         window.addEventListener('hashchange', onNavigation, true);
         window.addEventListener('popstate', onNavigation, true);
@@ -843,16 +980,14 @@
         if (state.started && !state.disposed) return Promise.resolve();
         state.disposed = false; state.started = true;
         installGlobalRuntime();
-        var popupFinished = false;
-        return apiPost('Scryer/Auth/Finalize').then(function (status) {
-            state.finalizeFailure = null;
-            popupFinished = finishOAuthPopup(status, null);
-        }, function (error) {
-            state.finalizeFailure = error;
-            popupFinished = finishOAuthPopup(null, error);
-        }).then(function () { return popupFinished ? null : loadFeatureConfiguration(); }).then(function () {
-            if (popupFinished) return;
-            injectNav(); handleNavigation();
+        // Jellyfin restores the signed-in user after its API client is reachable. Until then there is
+        // nothing to finalize or load; the first reconcile with a user picks both up.
+        return getCurrentJellyfinContext().then(function (context) { return !!context.user; }, function () { return false; }).then(function (signedIn) {
+            if (!signedIn) { state.finalizePending = true; return; }
+            return finalizeOAuth().then(function (popupFinished) {
+                if (popupFinished) return;
+                return loadFeatureConfiguration().then(function () { injectNav(); handleNavigation(); });
+            });
         });
     };
 

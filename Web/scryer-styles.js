@@ -8,12 +8,34 @@
     'use strict';
 
     var STYLE = '' +
-        '.scryerModernNav{display:flex;align-items:center;flex-wrap:wrap;gap:.5em;padding:.6em 1em;border-bottom:1px solid currentColor}' +
-        '.scryerModernNav .sidebarHeader{margin:0 1em 0 0;font-size:1em}' +
-        '.scryerModernNav .navMenuOption{display:inline-flex;align-items:center;gap:.4em;width:auto;padding:.65em;border-radius:.4em;color:inherit;text-decoration:none}' +
-        '.scryerModernNav .navMenuOption:hover,.scryerModernNav .navMenuOption:focus-visible{background:rgba(128,128,128,.2)}' +
+        '.scryerAppBarLink.scryerNavActive{background:rgba(128,128,128,.24)}' +
+        '.scryerPageHeader{display:flex;align-items:flex-end;flex-wrap:wrap;gap:0 2em;margin:0 0 1.5em;border-bottom:1px solid rgba(128,128,128,.3)}' +
+        '.scryerBrand{display:flex;align-items:center;gap:.5em;padding:.5em 0 .7em;font-size:1.35em;font-weight:600;line-height:1}' +
+        '.scryerBrand img{display:block;width:1.35em;height:1.35em}' +
+        '.scryerPageTabs{display:flex;flex-wrap:wrap;gap:.25em;margin-bottom:-1px}' +
+        '.scryerPageTab{display:inline-flex;align-items:center;gap:.45em;padding:.7em .9em;border-bottom:2px solid transparent;border-radius:.4em .4em 0 0;color:inherit;font-weight:600;text-decoration:none;opacity:.7}' +
+        '.scryerPageTab:hover,.scryerPageTab:focus-visible{opacity:1;background:rgba(128,128,128,.16)}' +
+        '.scryerPageTabActive{opacity:1;border-bottom-color:#00a4dc}' +
+        '.scryerPageTabIcon{display:block;width:1.25em;height:1.25em}' +
+        '@media(max-width:40em){.scryerBrand{display:none}.scryerPageTabs{flex-wrap:nowrap;width:100%;overflow-x:auto;scrollbar-width:none}.scryerPageTab{flex:0 0 auto;padding:.7em .5em;font-size:.95em}}' +
         '.scryerPageActive main .mainAnimatedPages~.skinBody{display:none!important}' +
-        'main .scryer-runtime-owned.libraryPage{position:relative;padding:1em!important}' +
+        // Legacy layout: Jellyfin's own section tabs belong to the page underneath, so they are
+        // hidden while a Scryer page is open and the page is padded for the shorter header.
+        '.scryerPageActive .skinHeader .headerTabs{display:none}' +
+        'body.scryerPageActive .scryer-runtime-owned.libraryPage{padding:4.2em 1em 1em!important}' +
+        'main .scryer-runtime-owned.libraryPage,body.scryerPageActive main .scryer-runtime-owned.libraryPage{position:relative;padding:1em!important}' +
+        // The page tabs already name the page; keep each heading for assistive tech only.
+        '.scryerFeatureBody>h1{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}' +
+        '.scryerEmpty{grid-column:1/-1}' +
+        // Jellyfin 12's Modern layout no longer themes bare form controls, so Scryer-owned ones are styled here.
+        '.scryer-runtime-owned select{appearance:none;-webkit-appearance:none;box-sizing:border-box;max-width:100%;padding:.55em 2.2em .55em .75em;border:1px solid rgba(128,128,128,.45);border-radius:.4em;background:rgba(128,128,128,.16) url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27%3E%3Cpath fill=%27%23aaa%27 d=%27M7 10l5 5 5-5z%27/%3E%3C/svg%3E") no-repeat right .45em center/1.4em;color:inherit;font:inherit;cursor:pointer}' +
+        '.scryer-runtime-owned select:focus-visible{outline:2px solid #00a4dc;outline-offset:1px}' +
+        '.scryer-runtime-owned select option{background:#202020;color:#fff}' +
+        '.scryer-runtime-owned button.raised,.scryer-runtime-owned button[data-action]{box-sizing:border-box;min-height:2.5em;margin:0;padding:.55em 1.2em;border:0;border-radius:.4em;background:rgba(128,128,128,.24);color:inherit;font:inherit;font-weight:600;cursor:pointer}' +
+        '.scryer-runtime-owned button.raised{background:#00a4dc;color:#fff}' +
+        '.scryer-runtime-owned button.raised:hover,.scryer-runtime-owned button[data-action]:hover{filter:brightness(1.15)}' +
+        '.scryer-runtime-owned button.raised:disabled,.scryer-runtime-owned button[data-action]:disabled{cursor:default;opacity:.55;filter:none}' +
+        '.scryerModalRequestBtn{margin-top:.4em!important}' +
         '.scryerCategory{margin-top:2em}' +
         '.scryerCategoryTitle{margin:0 0 .65em;font-size:1.15em;font-weight:600}' +
         '.scryerCarousel{position:relative}' +
@@ -21,17 +43,24 @@
         '.scryerRow::-webkit-scrollbar{display:none}' +
         '.scryerCard{appearance:none;-webkit-appearance:none;cursor:pointer;flex:0 0 clamp(130px,10vw,180px);min-width:0;margin:0;padding:0;border:0;border-radius:.65em;background:transparent!important;color:inherit;text-align:left;box-shadow:none!important}' +
         '.scryerCard:focus-visible{outline:2px solid currentColor;outline-offset:4px}' +
-        '.scryerCarouselNav{position:absolute;top:0;bottom:0;width:2.5em;border:none;background:linear-gradient(rgba(0,0,0,.55),rgba(0,0,0,.55));color:#fff;font-size:1.8em;cursor:pointer;opacity:0;transition:opacity .15s;z-index:2}' +
+        // Centred on the poster (width * 1.5 tall), not the whole row, and only shown while the row is hovered.
+        '.scryerCarouselNav{position:absolute;top:calc(.25em + clamp(130px,10vw,180px)*.75);width:40px;height:40px;margin-top:-20px;padding:0;border:0;border-radius:50%;background:rgba(0,0,0,.72);color:#fff;font-size:26px;line-height:36px;text-align:center;cursor:pointer;opacity:0;transition:opacity .15s;z-index:2;box-shadow:0 2px 10px rgba(0,0,0,.5)}' +
+        '.scryerCarouselNav[hidden]{display:none}' +
         '.scryerCarousel:hover .scryerCarouselNav,.scryerCarouselNav:focus-visible{opacity:1}' +
-        '.scryerCarouselPrev{left:0}' +
-        '.scryerCarouselNext{right:0}' +
+        '.scryerCarouselPrev{left:.4em}' +
+        '.scryerCarouselNext{right:.4em}' +
         '.scryerCardPoster{width:100%;aspect-ratio:2/3;border-radius:.6em;overflow:hidden;background:rgba(0,0,0,.18);box-shadow:0 5px 16px rgba(0,0,0,.28);transition:transform .16s ease,box-shadow .16s ease}' +
         '.scryerCard:hover .scryerCardPoster,.scryerCard:focus-visible .scryerCardPoster{transform:translateY(-3px);box-shadow:0 10px 24px rgba(0,0,0,.42)}' +
         '.scryerCardPoster img{width:100%;height:100%;display:block;object-fit:cover}' +
         '.scryerCardTitle{margin-top:.55em;padding:0 .1em;font-size:.9em;line-height:1.25;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}' +
+        '.scryerCardYear{padding:0 .1em;font-size:.8em;line-height:1.5;opacity:.6}' +
+        '.scryerRequestMessage:not(:empty){margin:0 0 .6em}' +
         '.scryerPosterPlaceholder{width:100%;aspect-ratio:2/3;border-radius:.6em;background:rgba(0,0,0,.18);display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,.24)}' +
         '.scryerPlaceholderIcon{display:block;width:2.5em;height:2.5em}' +
         '.scryerRequestRow{display:flex;align-items:center;justify-content:space-between;gap:1em;padding:.6em 0;border-bottom:1px solid rgba(255,255,255,.1)}' +
+        '.scryerRequestRow>span:first-child{flex:1 1 12em;min-width:0}' +
+        '.scryerRequestActions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:.5em}' +
+        '@media(max-width:40em){.scryerRequestRow{flex-wrap:wrap}.scryerRequestActions{flex:1 1 100%;justify-content:flex-start}}' +
         '.scryerStatus-PENDING{color:#e5a00d}.scryerStatus-APPROVED{color:#4caf50}' +
         '.scryerStatus-REJECTED{color:#f44336}.scryerStatus-CANCELED{color:#888}' +
         '.scryerLoading{display:flex;align-items:center;justify-content:center;min-height:50vh;width:100%}' +
@@ -55,6 +84,8 @@
         '.scryerModalOverview{color:rgba(255,255,255,.92);line-height:1.5}' +
         '.scryerModalMessage{margin:.8em 0;min-height:1.2em}' +
         '.scryerModalMessage-success{color:#4caf50}.scryerModalMessage-error{color:#f44336}' +
+        '.scryerModalTitle{padding-right:1.4em}' +
+        '@media(max-width:40em){.scryerModal{box-sizing:border-box;flex-direction:column;gap:1em;width:94%;max-height:90vh;padding:1.1em}.scryerModalPoster{flex:0 0 auto}.scryerModalPoster img,.scryerModalPoster .scryerPosterPlaceholder{width:6.5em}.scryerPageTabIcon{display:none}}' +
         '.scryerModalClose{position:absolute;top:.5em;right:.5em;background:none;border:none;color:inherit;font-size:1.5em;line-height:1;cursor:pointer;opacity:.7}' +
         '.scryerModalClose:hover{opacity:1}' +
         '.scryerModalRatings{display:flex;flex-wrap:wrap;gap:.5em;margin:.5em 0}' +
@@ -95,7 +126,7 @@
         '.scryerConnectArrows{width:4.4em;height:2.8em;flex:0 1 4.4em;fill:none;stroke:#fff;stroke-width:4;stroke-linecap:round;stroke-linejoin:round;opacity:.88}' +
         '.scryerConnectMessage{max-width:30em;margin:0;font-size:1.15em;line-height:1.5}' +
         '.scryerConnectCard .scryerConnectionActions{width:min(22em,100%)}' +
-        '.scryerConnectButton{box-sizing:border-box;width:100%;min-height:3.4em;border:0;border-radius:.55em;background:linear-gradient(100deg,#355baa,#de2189);color:#fff;font-size:1.15em;font-weight:700;letter-spacing:.02em;cursor:pointer}' +
+        '.scryer-runtime-owned button.scryerConnectButton{box-sizing:border-box;width:100%;min-height:3.4em;border:0;border-radius:.55em;background:linear-gradient(100deg,#355baa,#de2189);color:#fff;font-size:1.15em;font-weight:700;letter-spacing:.02em;cursor:pointer}' +
         '.scryerConnectButton:hover{filter:brightness(1.12)}.scryerConnectButton:disabled{cursor:wait;filter:saturate(.45);opacity:.72}' +
         '@media(max-width:34em){.scryerConnectCard{min-height:20em;margin:1.5em auto;padding:2em 1.25em}.scryerConnectBrands{gap:.75em}.scryerConnectLogo{width:5.7em;height:5.7em;flex-basis:5.7em}.scryerConnectArrows{width:3.1em;flex-basis:3.1em}}' +
         '.scryerRequestTabs{display:flex;align-items:center;flex-wrap:wrap;gap:1.5em;margin:1em 0 1.2em;border-bottom:1px solid rgba(255,255,255,.1);padding-bottom:.8em}' +
@@ -105,7 +136,7 @@
         '.scryerTab:hover{color:#fff}' +
         '.scryerTabActive{color:#fff;border-bottom-color:#00a4dc}' +
         '.scryerTabCount{background:rgba(255,255,255,.12);border-radius:1em;padding:.1em .6em;font-size:.8em;font-weight:700}' +
-        '.scryerLibraryFilter{margin-left:auto}' +
+        '.scryerLibraryFilter{display:flex;align-items:center;gap:.6em;margin-left:auto}.scryerLibraryFilter .inputLabel{margin:0}' +
         '.scryerLibraryFilter.hide{display:none}' +
         '.scryerDownloadList{display:flex;flex-direction:column;gap:1em;margin-top:1em}' +
         '.scryerDownloadItem{padding:.9em 1em;border-radius:.5em;background:rgba(255,255,255,.05)}' +

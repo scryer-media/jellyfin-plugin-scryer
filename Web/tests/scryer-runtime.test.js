@@ -9,7 +9,7 @@ const webRoot = path.resolve(__dirname, '..');
 function loadCore(apiClient, documentOverride) {
     const listeners = new Map();
     const window = {
-        ScryerRuntime153: { version: '153.14', modules: {}, registerModule(name, version) { this.modules[name] = version; } },
+        ScryerRuntime153: { version: '153.15', modules: {}, registerModule(name, version) { this.modules[name] = version; } },
         ApiClient: apiClient,
         addEventListener(name, listener) { listeners.set(name, listener); },
         removeEventListener(name) { listeners.delete(name); },
@@ -30,26 +30,16 @@ function loadCore(apiClient, documentOverride) {
     return window.Scryer;
 }
 
-test('Modern navigation takes precedence over the hidden Legacy drawer and is idempotent', () => {
-    let section;
-    let insertions = 0;
-    const main = {
-        querySelector(selector) { return selector === '.scryerSection' ? section : null; },
-        insertBefore(element, before) { assert.equal(before, pages); section = element; insertions++; }
-    };
-    const pages = { parentElement: main };
+test('Modern layout leaves the hidden Legacy drawer alone and keeps refresh-safe routes', () => {
+    const pages = {};
     const legacy = { querySelector() { throw new Error('Must not use the hidden Legacy drawer'); } };
     const document = {
         body: {},
         querySelector(selector) { return selector === 'main .mainAnimatedPages' ? pages : selector === '.mainDrawer-scrollContainer' ? legacy : null; },
-        querySelectorAll() { return []; },
-        createElement(tag) { assert.equal(tag, 'nav'); return { setAttribute(name, value) { this[name] = value; } }; }
+        querySelectorAll() { return []; }
     };
     const Scryer = loadCore(null, document);
-    assert.equal(Scryer._testing.ensureSection(), Scryer._testing.ensureSection());
-    assert.equal(insertions, 1);
-    assert.equal(section['aria-label'], 'Scryer');
-    assert.match(section.className, /scryerModernNav/);
+    assert.equal(Scryer._testing.ensureSection(), null);
     for (const page of Scryer.PAGES) {
         const route = Scryer._testing.pageRoute(page);
         assert.equal(route, '#/home?scryer=' + page.id);
@@ -57,6 +47,57 @@ test('Modern navigation takes precedence over the hidden Legacy drawer and is id
     }
     assert.equal(Scryer._testing.pageByRoute('#/home?scryer=unknown'), null);
     assert.equal(Scryer._testing.pageByRoute('#/home?scryer=discovery&redirect=evil'), null);
+});
+
+test('Modern navigation clones a native link once and labels it Scryer', () => {
+    function textNode(value) { return { nodeType: 3, nodeValue: value }; }
+    function nativeLink() {
+        const attributes = { href: '#/movies?topParentId=1', 'aria-current': 'page' };
+        const classes = new Set(['MuiButton-root', 'Mui-selected']);
+        const texts = [textNode('Movies')];
+        const icon = { attributes: {}, setAttribute(name, value) { this.attributes[name] = value; }, removeAttribute() {}, innerHTML: '' };
+        const link = {
+            tagName: 'A', texts, icon, attributes, listeners: [],
+            classList: { add(...names) { names.forEach(name => classes.add(name)); }, remove(name) { classes.delete(name); }, toggle(name, on) { if (on) classes.add(name); else classes.delete(name); }, contains(name) { return classes.has(name); } },
+            setAttribute(name, value) { attributes[name] = value; },
+            removeAttribute(name) { delete attributes[name]; },
+            querySelector(selector) { return selector === 'svg' ? icon : null; },
+            querySelectorAll() { return []; },
+            addEventListener(name, listener) { this.listeners.push(name); },
+            remove() { stack.children = stack.children.filter(child => child !== link); },
+            cloneNode() { return nativeLink(); }
+        };
+        return link;
+    }
+    const template = nativeLink();
+    const stack = {
+        children: [template],
+        querySelector(selector) { return selector.includes('topParentId') ? template : null; },
+        querySelectorAll(selector) { return selector.includes('topParentId') ? [template] : []; },
+        appendChild(child) { child.parentElement = stack; this.children.push(child); }
+    };
+    const document = {
+        body: {},
+        querySelector(selector) {
+            if (selector === 'main .mainAnimatedPages') return {};
+            if (selector === '.scryerAppBarLink') return stack.children.find(child => child.classList.contains('scryerAppBarLink')) || null;
+            return null;
+        },
+        querySelectorAll(selector) { return selector.startsWith('header.MuiAppBar-root') ? [stack] : []; },
+        createTreeWalker(root) { let index = -1; return { nextNode() { index++; this.currentNode = root.texts[index]; return index < root.texts.length; } }; }
+    };
+    const Scryer = loadCore(null, document);
+    Scryer._testing.injectModernNav();
+    Scryer._testing.injectModernNav();
+    assert.equal(stack.children.length, 2);
+    const link = stack.children[1];
+    assert.equal(link.texts[0].nodeValue, 'Scryer');
+    assert.equal(link.attributes.href, '#/home?scryer=discovery');
+    assert.equal(link.attributes['aria-current'], undefined);
+    assert.equal(link.classList.contains('Mui-selected'), false);
+    assert.equal(link.classList.contains('scryer-runtime-owned'), true);
+    assert.deepEqual(link.listeners, ['click']);
+    assert.equal(template.texts[0].nodeValue, 'Movies');
 });
 
 test('Legacy navigation retains its routes and React page replacement triggers reconciliation', () => {

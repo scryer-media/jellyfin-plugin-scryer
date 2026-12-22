@@ -91,8 +91,10 @@ public sealed class ScryerConnectionDiagnostics : IDisposable
                     "non_json_response" => "The internal Scryer URL answered /.well-known/oauth-authorization-server with a non-JSON response. A reverse proxy is usually serving the web UI or an error page at that path.",
                     "request_rejected" => "The internal Scryer URL rejected the request for /.well-known/oauth-authorization-server.",
                     "rate_limited" => "Scryer is rate limiting the OAuth metadata request. Retry shortly.",
-                    "invalid_metadata_document" => "Scryer's OAuth metadata document could not be parsed.",
-                    "contract_mismatch" => "Scryer's OAuth metadata document does not advertise the endpoints, scopes, and PKCE methods this plugin requires.",
+                    "invalid_metadata_document" or "invalid_document" => "Scryer's OAuth metadata document could not be parsed.",
+                    "missing_capability" => $"Scryer's OAuth metadata document does not advertise a capability this plugin requires ({metadata.FailureDetail}). The Scryer server is most likely older than this plugin build.",
+                    "invalid_endpoint" => $"Scryer's OAuth metadata document has a missing or malformed {metadata.FailureDetail}.",
+                    "inconsistent_endpoint" => $"Scryer's OAuth metadata document advertises a {metadata.FailureDetail} that is not on its own issuer under /oauth. A reverse proxy is usually rewriting the document.",
                     _ => "Scryer's OAuth metadata could not be verified."
                 });
             }
@@ -178,7 +180,8 @@ public sealed class ScryerConnectionDiagnostics : IDisposable
             null,
             null,
             result.IsSuccess,
-            MetadataFailureCode(probe));
+            MetadataFailureCode(probe),
+            result.IsSuccess ? null : probe.ContractProblem?.Subject);
     }
 
     /// <summary>
@@ -196,7 +199,7 @@ public sealed class ScryerConnectionDiagnostics : IDisposable
         return probe.Result.Failure?.Code switch
         {
             ScryerFailureCode.ScryerOffline => "unreachable",
-            ScryerFailureCode.ScryerIncompatible => "contract_mismatch",
+            ScryerFailureCode.ScryerIncompatible => probe.ContractProblem?.Code ?? "invalid_metadata_document",
             ScryerFailureCode.RateLimited => "rate_limited",
             ScryerFailureCode.AuthorizationExpired => "request_rejected",
             // A well-known path answered by the web UI or a proxy error page is by far the most
@@ -404,7 +407,8 @@ public sealed record ScryerOAuthMetadataDiagnostic(
     string? AuthorizationEndpoint,
     string? TokenEndpoint,
     bool SupportsAlphaContract,
-    string? FailureCode)
+    string? FailureCode,
+    string? FailureDetail = null)
 {
     public static ScryerOAuthMetadataDiagnostic NotChecked { get; } = new(false, false, null, null, null, false, "not_checked");
 }

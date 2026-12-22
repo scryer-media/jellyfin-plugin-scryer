@@ -43,7 +43,7 @@
             var episodes = (data.calendarEpisodes || []).slice().sort(function (left, right) { return (left.airDate || '').localeCompare(right.airDate || ''); });
             var titlePosters = data.titlePosters || {};
             grid.innerHTML = '';
-            if (!episodes.length) { grid.innerHTML = '<p role="status">Nothing airing in the next 30 days.</p>'; return; }
+            if (!episodes.length) { grid.innerHTML = '<p role="status" class="scryerEmpty">Nothing airing in the next 30 days.</p>'; return; }
             Scryer.ui.groupByDate(episodes).forEach(function (group) {
                 var section = document.createElement('section');
                 section.className = 'scryerCalendarDateGroup';

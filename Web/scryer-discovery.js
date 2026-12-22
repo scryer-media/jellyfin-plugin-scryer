@@ -41,7 +41,8 @@
             }));
         }
         function cardHtml(item) {
-            return '<div class="scryerCardPoster"></div><div class="scryerCardTitle">' + escapeHtml(item.displayTitle || item.name || 'Untitled') + '</div>';
+            return '<div class="scryerCardPoster"></div><div class="scryerCardTitle">' + escapeHtml(item.displayTitle || item.name || 'Untitled') + '</div>' +
+                (item.year ? '<div class="scryerCardYear">' + escapeHtml(String(item.year)) + '</div>' : '');
         }
         function renderCategories(groups) {
             items = [];
@@ -67,8 +68,21 @@
                     row.appendChild(card);
                     renderPosterInto(card.querySelector('.scryerCardPoster'), item.posterUrl);
                 });
-                scope.on(section.querySelector('.scryerCarouselPrev'), 'click', function () { row.scrollBy({ left: -row.clientWidth * 0.9, behavior: 'smooth' }); });
-                scope.on(section.querySelector('.scryerCarouselNext'), 'click', function () { row.scrollBy({ left: row.clientWidth * 0.9, behavior: 'smooth' }); });
+                var prev = section.querySelector('.scryerCarouselPrev');
+                var next = section.querySelector('.scryerCarouselNext');
+                // Only offer a direction the row can actually scroll in, so an arrow never sits over a card for nothing.
+                var syncNav = function () {
+                    prev.hidden = !(row.scrollLeft > 1);
+                    next.hidden = !(row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+                };
+                scope.on(prev, 'click', function () { row.scrollBy({ left: -row.clientWidth * 0.9, behavior: 'smooth' }); });
+                scope.on(next, 'click', function () { row.scrollBy({ left: row.clientWidth * 0.9, behavior: 'smooth' }); });
+                scope.on(row, 'scroll', syncNav);
+                scope.on(window, 'resize', syncNav);
+                // The row has no size while its page is still hidden, so re-check when it is actually used.
+                scope.on(section, 'mouseenter', syncNav);
+                scope.on(section, 'focusin', syncNav);
+                syncNav();
             });
             if (!visible) categories.innerHTML = '<p role="status">No matching titles were found.</p>';
         }
@@ -157,10 +171,13 @@
                 return url ? '<a href="' + escapeHtml(url) + '" target="_blank" rel="noopener noreferrer" class="scryerLinkBtn">' + escapeHtml(pair[0]) + '</a>' : '';
             }).join('');
         }
+        var RATING_SOURCE_LABELS = { imdb: 'IMDb', tmdb: 'TMDB', tvdb: 'TVDB', trakt: 'Trakt', popcorn: 'Popcorn', tomatoes: 'Tomatoes', metacritic: 'Metacritic', mal: 'MAL', anilist: 'AniList' };
         function renderRatings(item) {
             modal.querySelector('.scryerModalRatings').innerHTML = (item.externalRatings || []).map(function (rating) {
                 var value = rating.value != null ? rating.value : (rating.normalized != null ? rating.normalized + '%' : (rating.score != null ? rating.score : ''));
-                var text = escapeHtml(rating.source) + ' ' + escapeHtml(String(value));
+                if (typeof value === 'number' && value % 1 !== 0) value = value.toFixed(1);
+                var source = RATING_SOURCE_LABELS[String(rating.source || '').toLowerCase()] || rating.source;
+                var text = escapeHtml(source) + ' ' + escapeHtml(String(value));
                 var url = null;
                 try {
                     var parsed = new URL(rating.url);

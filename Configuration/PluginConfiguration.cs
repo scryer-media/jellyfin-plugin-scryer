@@ -5,8 +5,8 @@ namespace Jellyfin.Plugin.Scryer.Configuration;
 
 public class PluginConfiguration : BasePluginConfiguration
 {
-    private string _scryerInternalBaseUrl = "https://api.scryer.media";
-    private string _scryerPublicBaseUrl = "https://app.scryer.media";
+    private string _scryerInternalBaseUrl = string.Empty;
+    private string _scryerPublicBaseUrl = string.Empty;
     private string _oauthClientId = string.Empty;
     private string _jellyfinPublicBaseUrl = string.Empty;
     private bool _requiresLegacyRewrite;

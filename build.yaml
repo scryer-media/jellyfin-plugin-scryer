@@ -2,7 +2,7 @@
 name: "Scryer"
 guid: "6a9c9f2e-6b2f-4a1a-9d3d-2c7f2f5b3d10"
 imageUrl: "https://raw.githubusercontent.com/scryer-media/jellyfin-plugin-scryer/main/artwork/scryer-plugin.png"
-version: "0.1.24.0"
+version: "0.1.25.0"
 targetAbi: "10.11.0.0"
 framework: "net9.0"
 overview: "Requests, discovery, and calendar pages for Jellyfin, backed by Scryer."
@@ -15,7 +15,9 @@ owner: "scryer-media"
 artifacts:
   - Jellyfin.Plugin.Scryer.dll
 changelog: >
-  Adds Jellyfin 12 native library search and movie/series recommendations with per-user
-  access controls, plus Modern web navigation. Retains Jellyfin 10.11 support through
-  a separate .NET 9 package. Improves OAuth return navigation and recommendation ID matching.
-  Enable Scryer in each library's similar-item providers to use native recommendations.
+  Fixes the "contract_mismatch" preflight failure when Scryer is reached through a reverse
+  proxy or separate internal and public addresses, and reports the specific problem when
+  OAuth metadata is unusable. Repairs navigation and page layout in the Jellyfin 12 Modern
+  web client, including mobile, and tidies the Legacy layout. Works under a Jellyfin base
+  URL. Requests show library names, Discover cards show the release year, and the settings
+  page keeps its diagnostic verbosity. Scryer URLs no longer default to hosted addresses.

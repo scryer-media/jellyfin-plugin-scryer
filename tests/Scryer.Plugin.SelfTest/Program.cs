@@ -180,6 +180,32 @@ static async Task MetadataAsync()
     Assert.Equal(ScryerFailureCode.ScryerIncompatible, contractProbe.Result.Failure!.Code);
     Assert.Equal(200, contractProbe.HttpStatus);
     Assert.True(contractProbe.ResponseIsJson == true);
+    Assert.Equal("inconsistent_endpoint", contractProbe.ContractProblem!.Code);
+    Assert.Equal("token_endpoint", contractProbe.ContractProblem.Subject);
+
+    // Scryer derives its issuer from its own public URL setting or from the request's Host and
+    // X-Forwarded-Proto headers, so behind a reverse proxy it matches neither configured URL.
+    // Credentials still only ever go to the configured internal authority.
+    foreach (var (origin, basePath) in new[]
+    {
+        ("http://scryer.example.test", string.Empty),
+        ("http://scryer:8080", string.Empty),
+        ("https://other-name.example.test", "/scryer")
+    })
+    {
+        var proxied = await new ScryerOAuthMetadataClient(new RecordingHandler(
+            _ => JsonResponse(ValidMetadataJson(origin: origin, basePath: basePath)))).DiscoverWithObservationAsync(configuration, CancellationToken.None);
+        Assert.True(proxied.Result.IsSuccess, origin + ": " + proxied.ContractProblem?.Code);
+        Assert.Equal("https://scryer.example.test/oauth/authorize", proxied.Result.Value!.AuthorizationEndpoint.AbsoluteUri);
+        Assert.Equal("http://127.0.0.1:41111/base/oauth/token", proxied.Result.Value.TokenEndpoint.AbsoluteUri);
+        Assert.Equal("http://127.0.0.1:41111/base/oauth/revoke", proxied.Result.Value.RevocationEndpoint.AbsoluteUri);
+    }
+
+    var olderScryer = await new ScryerOAuthMetadataClient(new RecordingHandler(
+        _ => JsonResponse(ValidMetadataJson(scopes: """["library"]""")))).DiscoverWithObservationAsync(configuration, CancellationToken.None);
+    Assert.Equal(ScryerFailureCode.ScryerIncompatible, olderScryer.Result.Failure!.Code);
+    Assert.Equal("missing_capability", olderScryer.ContractProblem!.Code);
+    Assert.Equal("scopes_supported: jellyfin-link", olderScryer.ContractProblem.Subject);
 
     var proxyProbe = await new ScryerOAuthMetadataClient(new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
     {
@@ -2120,8 +2146,12 @@ static ScryerOAuthMetadata FixedMetadata(ScryerOAuthConfiguration configuration)
     new Uri(configuration.InternalAuthority, "oauth/revoke"),
     configuration.PublicAuthority.AbsoluteUri.TrimEnd('/'));
 
-static string ValidMetadataJson(string? tokenEndpoint = null) => $$"""
-    {"issuer":"https://scryer.example.test/","authorization_endpoint":"https://scryer.example.test/oauth/authorize","token_endpoint":"{{tokenEndpoint ?? "https://scryer.example.test/oauth/token"}}","revocation_endpoint":"https://scryer.example.test/oauth/revoke","response_types_supported":["code"],"grant_types_supported":["authorization_code","refresh_token"],"scopes_supported":["library","jellyfin-link"],"code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["none"],"revocation_endpoint_auth_methods_supported":["none"]}
+static string ValidMetadataJson(
+    string? tokenEndpoint = null,
+    string origin = "https://scryer.example.test",
+    string basePath = "",
+    string scopes = """["library","jellyfin-link"]""") => $$"""
+    {"issuer":"{{origin}}","authorization_endpoint":"{{origin}}{{basePath}}/oauth/authorize","token_endpoint":"{{tokenEndpoint ?? origin + basePath + "/oauth/token"}}","revocation_endpoint":"{{origin}}{{basePath}}/oauth/revoke","response_types_supported":["code"],"grant_types_supported":["authorization_code","refresh_token"],"scopes_supported":{{scopes}},"code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["none"],"revocation_endpoint_auth_methods_supported":["none"]}
     """;
 
 static string TokenJson(string scope) => $$"""{"access_token":"access","refresh_token":"refresh","token_type":"Bearer","expires_in":300,"scope":"{{scope}}"}""";

@@ -40,6 +40,10 @@
                 return (state.facet === 'ALL' || request.facet === state.facet) && (state.status === 'ALL' || request.status === state.status) && (state.view !== 'manage' || state.libraryId === 'ALL' || request.libraryId === state.libraryId);
             });
         }
+        function libraryName(id) {
+            var library = libraries.filter(function (entry) { return entry.id === id; })[0];
+            return library && (library.name || library.slug) || id;
+        }
         function requestProfiles(request) {
             var library = libraries.filter(function (entry) { return entry.id === request.libraryId; })[0];
             var allowed = Scryer.ui.profilesForLibrary(profiles, library);
@@ -53,7 +57,7 @@
             statuses.innerHTML = STATUSES.map(function (status) { return '<button type="button" class="scryerTab' + (status === state.status ? ' scryerTabActive' : '') + '" data-status="' + status + '">' + label(status) + '</button>'; }).join('');
             if (state.view !== 'manage') { libraryFilter.classList.add('hide'); return; }
             var ids = Array.from(new Set(manageableRequests.map(function (request) { return request.libraryId; }))).sort();
-            librarySelect.innerHTML = '<option value="ALL">All libraries</option>' + ids.map(function (id) { return '<option value="' + escapeHtml(id) + '"' + (id === state.libraryId ? ' selected' : '') + '>Library ' + escapeHtml(id) + '</option>'; }).join('');
+            librarySelect.innerHTML = '<option value="ALL">All libraries</option>' + ids.map(function (id) { return '<option value="' + escapeHtml(id) + '"' + (id === state.libraryId ? ' selected' : '') + '>' + escapeHtml(libraryName(id)) + '</option>'; }).join('');
             libraryFilter.classList.remove('hide');
         }
         function ownActions(request) {
@@ -75,7 +79,7 @@
             requests.forEach(function (request) {
                 var row = document.createElement('div');
                 row.className = 'scryerRequestRow';
-                row.innerHTML = '<span><strong>' + escapeHtml(request.title) + '</strong><br><small>' + escapeHtml(label(request.facet)) + ' · ' + escapeHtml(request.libraryId) + '</small></span><span class="scryerStatus-' + escapeHtml(request.status) + '">' + escapeHtml(label(request.status)) + '</span><span>' + (state.view === 'mine' ? ownActions(request) : managerActions(request)) + '</span>';
+                row.innerHTML = '<span><strong>' + escapeHtml(request.title) + '</strong><br><small>' + escapeHtml(label(request.facet)) + ' · ' + escapeHtml(libraryName(request.libraryId)) + '</small></span><span class="scryerStatus-' + escapeHtml(request.status) + '">' + escapeHtml(label(request.status)) + '</span><span class="scryerRequestActions">' + (state.view === 'mine' ? ownActions(request) : managerActions(request)) + '</span>';
                 list.appendChild(row);
             });
         }
@@ -148,7 +152,14 @@
             capabilities = results[0];
             profiles = results[1] || [];
             libraries = results[2] || [];
-            return reload();
+            if (!canManage()) return reload();
+            // Managers may hold no request grant of their own, so their libraries come from the manageable list.
+            return apiGet('Scryer/Libraries/Manageable').then(function (data) { return data.libraries || []; }, function () { return []; }).then(scope.guard(function (manageable) {
+                manageable.forEach(function (library) {
+                    if (!libraries.some(function (entry) { return entry.id === library.id; })) libraries.push(library);
+                });
+                return reload();
+            }));
         }), scope.guard(function (error) { list.innerHTML = '<p role="alert">' + escapeHtml(error.message) + '</p>'; setMessage(error.message, true); }));
     }
 
