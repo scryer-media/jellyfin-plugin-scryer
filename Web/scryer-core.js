@@ -782,6 +782,9 @@
                 event.preventDefault();
                 event.stopImmediatePropagation();
                 showPage(page.id);
+                // Jellyfin closes its drawer after its own links; do the same through its backdrop.
+                var mask = document.querySelector('.mainDrawer.drawer-open') && document.querySelector('.tmla-mask.backdrop');
+                if (mask && mask.click) mask.click();
             }, true);
             section.appendChild(link);
         });
@@ -837,10 +840,25 @@
         container.classList.remove('hide'); state.visibleId = id;
         if (document.body && document.body.classList) document.body.classList.add('scryerPageActive');
         mountPage(page);
+        syncTitle();
         injectNav();
+    }
+    // The host has no route for a Scryer page and titles the tab "Page not found"; keep the
+    // browser tab named after the Scryer page while one is open.
+    function syncTitle() {
+        var page = state.visibleId && pageById(state.visibleId);
+        if (!page) return;
+        var title = page.title + ' | Scryer';
+        if (document.title === title) return;
+        if (state.hostTitle == null) state.hostTitle = document.title;
+        document.title = title;
     }
     function hidePage() {
         if (document.body && document.body.classList) document.body.classList.remove('scryerPageActive');
+        if (state.hostTitle != null) {
+            if (/ \| Scryer$/.test(document.title)) document.title = state.hostTitle;
+            state.hostTitle = null;
+        }
         if (!state.visibleId) return;
         var element = document.getElementById('scryer-page-' + state.visibleId);
         Scryer.lifecycle.unmount(state.visibleId);
@@ -851,7 +869,7 @@
         injectNav();
     }
     function refreshVisiblePage() { if (state.visibleId) showPage(state.visibleId, true); }
-    function handleNavigation() { var page = pageByRoute(window.location.hash); if (page) showPage(page.id); else if (state.visibleId) hidePage(); }
+    function handleNavigation() { var page = pageByRoute(window.location.hash); if (page) { showPage(page.id); syncTitle(); } else if (state.visibleId) hidePage(); }
 
     function loadFeatureConfiguration() {
         return getCurrentJellyfinContext().then(function (context) {

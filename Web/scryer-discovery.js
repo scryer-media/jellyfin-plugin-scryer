@@ -41,7 +41,8 @@
             }));
         }
         function cardHtml(item) {
-            return '<div class="scryerCardPoster"></div><div class="scryerCardTitle">' + escapeHtml(item.displayTitle || item.name || 'Untitled') + '</div>';
+            return '<div class="scryerCardPoster"></div><div class="scryerCardTitle">' + escapeHtml(item.displayTitle || item.name || 'Untitled') + '</div>' +
+                (item.year ? '<div class="scryerCardYear">' + escapeHtml(String(item.year)) + '</div>' : '');
         }
         function renderCategories(groups) {
             items = [];

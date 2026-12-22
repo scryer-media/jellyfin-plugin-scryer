@@ -19,7 +19,11 @@
         '.scryerPageTabIcon{display:block;width:1.25em;height:1.25em}' +
         '@media(max-width:40em){.scryerBrand{display:none}.scryerPageTabs{flex-wrap:nowrap;width:100%;overflow-x:auto;scrollbar-width:none}.scryerPageTab{flex:0 0 auto;padding:.7em .5em;font-size:.95em}}' +
         '.scryerPageActive main .mainAnimatedPages~.skinBody{display:none!important}' +
-        'main .scryer-runtime-owned.libraryPage{position:relative;padding:1em!important}' +
+        // Legacy layout: Jellyfin's own section tabs belong to the page underneath, so they are
+        // hidden while a Scryer page is open and the page is padded for the shorter header.
+        '.scryerPageActive .skinHeader .headerTabs{display:none}' +
+        'body.scryerPageActive .scryer-runtime-owned.libraryPage{padding:4.2em 1em 1em!important}' +
+        'main .scryer-runtime-owned.libraryPage,body.scryerPageActive main .scryer-runtime-owned.libraryPage{position:relative;padding:1em!important}' +
         // The page tabs already name the page; keep each heading for assistive tech only.
         '.scryerFeatureBody>h1{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}' +
         '.scryerEmpty{grid-column:1/-1}' +
@@ -49,9 +53,14 @@
         '.scryerCard:hover .scryerCardPoster,.scryerCard:focus-visible .scryerCardPoster{transform:translateY(-3px);box-shadow:0 10px 24px rgba(0,0,0,.42)}' +
         '.scryerCardPoster img{width:100%;height:100%;display:block;object-fit:cover}' +
         '.scryerCardTitle{margin-top:.55em;padding:0 .1em;font-size:.9em;line-height:1.25;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}' +
+        '.scryerCardYear{padding:0 .1em;font-size:.8em;line-height:1.5;opacity:.6}' +
+        '.scryerRequestMessage:not(:empty){margin:0 0 .6em}' +
         '.scryerPosterPlaceholder{width:100%;aspect-ratio:2/3;border-radius:.6em;background:rgba(0,0,0,.18);display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,.24)}' +
         '.scryerPlaceholderIcon{display:block;width:2.5em;height:2.5em}' +
         '.scryerRequestRow{display:flex;align-items:center;justify-content:space-between;gap:1em;padding:.6em 0;border-bottom:1px solid rgba(255,255,255,.1)}' +
+        '.scryerRequestRow>span:first-child{flex:1 1 12em;min-width:0}' +
+        '.scryerRequestActions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:.5em}' +
+        '@media(max-width:40em){.scryerRequestRow{flex-wrap:wrap}.scryerRequestActions{flex:1 1 100%;justify-content:flex-start}}' +
         '.scryerStatus-PENDING{color:#e5a00d}.scryerStatus-APPROVED{color:#4caf50}' +
         '.scryerStatus-REJECTED{color:#f44336}.scryerStatus-CANCELED{color:#888}' +
         '.scryerLoading{display:flex;align-items:center;justify-content:center;min-height:50vh;width:100%}' +
@@ -127,7 +136,7 @@
         '.scryerTab:hover{color:#fff}' +
         '.scryerTabActive{color:#fff;border-bottom-color:#00a4dc}' +
         '.scryerTabCount{background:rgba(255,255,255,.12);border-radius:1em;padding:.1em .6em;font-size:.8em;font-weight:700}' +
-        '.scryerLibraryFilter{margin-left:auto}' +
+        '.scryerLibraryFilter{display:flex;align-items:center;gap:.6em;margin-left:auto}.scryerLibraryFilter .inputLabel{margin:0}' +
         '.scryerLibraryFilter.hide{display:none}' +
         '.scryerDownloadList{display:flex;flex-direction:column;gap:1em;margin-top:1em}' +
         '.scryerDownloadItem{padding:.9em 1em;border-radius:.5em;background:rgba(255,255,255,.05)}' +
